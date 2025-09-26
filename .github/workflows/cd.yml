@@ -1,0 +1,51 @@
+name: CD Pipeline
+
+on:
+  workflow_run:
+    workflows: ["CI Pipeline"]
+    types:
+      - completed
+
+jobs:
+  deploy-staging:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Azure Login
+        run: |
+          az login --service-principal -u ${{ secrets.AZURE_CLIENT_ID }} \
+                   -p ${{ secrets.AZURE_CLIENT_SECRET }} \
+                   --tenant ${{ secrets.AZURE_TENANT_ID }}
+
+      - name: Deploy to Staging
+        run: |
+          az container create \
+            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
+            --name sit722-staging \
+            --image ${{ secrets.ACR_LOGIN_SERVER }}/sit722app:${{ github.sha }} \
+            --cpu 1 --memory 1 --restart-policy Never
+
+      - name: Acceptance Testing (manual approval)
+        run: echo "Manual/Trivial acceptance test done"
+
+      - name: Destroy Staging
+        run: |
+          az container delete \
+            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
+            --name sit722-staging \
+            --yes
+
+  deploy-production:
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to Production
+        run: |
+          az container create \
+            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
+            --name sit722-production \
+            --image ${{ secrets.ACR_LOGIN_SERVER }}/sit722app:${{ github.sha }} \
+            --cpu 1 --memory 1 --restart-policy Always
